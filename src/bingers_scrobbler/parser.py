@@ -125,12 +125,44 @@ def _from_patterns(name: str) -> ParsedMedia | None:
     return None
 
 
+# Folders that say where a file is kept, not what it is. A file named only "S01E05.mkv" in
+# Downloads must not become a show called "Downloads" (which then matches "The Download").
+_GENERIC_FOLDERS = {
+    "downloads", "download", "videos", "video", "my videos", "desktop", "documents", "my documents",
+    "movies", "movie", "films", "film", "tv", "tv shows", "tvshows", "shows", "series", "anime",
+    "media", "public", "users", "home", "onedrive", "new folder", "torrents", "completed",
+    "incomplete", "watch", "to watch", "temp", "tmp",
+}
+_HOME_ROOTS = {"users", "home"}  # the folder under these is a user name
+
+
+def _strip_generic_folders(path: str) -> str:
+    """Keep the file name and the folders above it up to the first generic one.
+
+    "C:/Users/HP/Downloads/S01E05.mkv" -> "S01E05.mkv"
+    "D:/TV/Severance/Season 1/03.mkv" -> "Severance/Season 1/03.mkv"
+    """
+    parts = [p for p in re.split(r"[\\/]+", path) if p]
+    if len(parts) <= 1:
+        return path
+    kept = [parts[-1]]
+    for i in range(len(parts) - 2, -1, -1):
+        folder = parts[i]
+        if re.fullmatch(r"[A-Za-z]:", folder) or folder.strip().lower() in _GENERIC_FOLDERS:
+            break
+        if i > 0 and parts[i - 1].strip().lower() in _HOME_ROOTS:
+            break  # a user name, such as "HP" in C:/Users/HP
+        kept.append(folder)
+    return "/".join(reversed(kept))
+
+
 def parse_filename(name: str) -> ParsedMedia | None:
     """Parse a file name or path. Returns None when there's no usable title or episode number."""
     if not name:
         return None
     if re.search(r"(?<![A-Za-z])(sample|trailer|teaser)(?![A-Za-z])", os.path.basename(name), re.I):
         return None  # sample clips and trailers are never marked
+    name = _strip_generic_folders(name)
     guessed = _from_guessit(name)
     backup = _from_patterns(name)
     if guessed is None:

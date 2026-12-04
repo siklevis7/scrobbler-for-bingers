@@ -35,10 +35,20 @@ function friendlyDate(day, today) {
   return `on ${day.toLocaleDateString("en-GB", opts)}`;
 }
 
+/**
+ * True when every letter is in the Latin alphabet ("Benvinguts a Barcelona", not "제2화").
+ * Bingers gives episode names without a language choice, so some come back in the show's own
+ * language; everything else is asked for in English, so those names are left out.
+ */
+export function isLatin(text) {
+  return !/(?!\p{Script=Latin})\p{L}/u.test(String(text || ""));
+}
+
 export function describeNext(episode, today = new Date()) {
   if (!episode) return null;
   const code = episodeCode(episode.season, episode.number);
-  const name = String(episode.title || "").trim();
+  let name = String(episode.title || "").trim();
+  if (!isLatin(name)) name = "";
   const aired = dayOf(episode.aired_at);
   const midnight = new Date(today.getFullYear(), today.getMonth(), today.getDate());
   if (!aired) return `Next: ${code} (no air date yet)`;

@@ -203,9 +203,12 @@ def display_name(me: dict[str, Any]) -> str:
     return name or (f"@{handle}" if handle else "your account")
 
 
-def describe_result(result: dict[str, Any]) -> str:
-    """One readable line for an ActionResult from POST /scrobble."""
-    title = (result.get("title") or {}).get("title") or "?"
+def describe_result(result: dict[str, Any], name: str | None = None) -> str:
+    """One readable line for an ActionResult from POST /scrobble.
+
+    `name` replaces the title Bingers sends back, which is in the show's own language
+    ("마이 네임" for My Name): POST /scrobble takes no language."""
+    title = name or (result.get("title") or {}).get("title") or "?"
     ep = result.get("episode") or {}
     if ep.get("season") is not None and ep.get("number") is not None:
         title += f" S{ep['season']:02d}E{ep['number']:02d}"

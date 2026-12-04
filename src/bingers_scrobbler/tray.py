@@ -38,6 +38,7 @@ from .players import build_players
 from .stats import WatchStats, due_week, week_bounds
 from .tracker import (
     EVENT_AUTH,
+    EVENT_AUTH_OK,
     EVENT_ERROR,
     EVENT_FINISHED,
     EVENT_QUEUED,
@@ -248,8 +249,11 @@ class TrayApp:
 
     def _on_event(self, kind: str, message: str) -> None:
         if kind == EVENT_AUTH:
-            self.problem = "Token refused - sign in again"
-        if kind in (EVENT_SCROBBLED, EVENT_QUEUED, EVENT_UNMATCHED, EVENT_ERROR, EVENT_AUTH, EVENT_FINISHED):
+            self.problem = "Token refused - retrying (sign in again if it lasts)"
+        elif kind == EVENT_AUTH_OK:
+            if self.problem and self.problem.startswith("Token refused"):
+                self.problem = None
+        if kind in (EVENT_SCROBBLED, EVENT_QUEUED, EVENT_UNMATCHED, EVENT_ERROR, EVENT_AUTH, EVENT_AUTH_OK, EVENT_FINISHED):
             self._notify(message)
         if kind == EVENT_SCROBBLED:
             self._start_library_refresh(summary=False)  # the next episode moved

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
@@ -58,11 +59,21 @@ def next_episode(episodes: list[dict[str, Any]], season: int, number: int) -> di
     return next((e for e in regular if (e["season"], e["number"]) > (season, number)), None)
 
 
+def is_latin(text: str) -> bool:
+    """True when every letter is in the Latin alphabet ("Benvinguts a Barcelona", not "제2화").
+
+    Bingers gives episode names without a language choice, so some come back in the show's
+    own language. The app asks for English everywhere else, so those names are left out."""
+    return all(unicodedata.name(ch, "").startswith("LATIN") for ch in text if ch.isalpha())
+
+
 def describe_next(episode: dict[str, Any] | None, today: date) -> str | None:
     if episode is None:
         return None
     code = episode_code(episode["season"], episode["number"])
     name = str(episode.get("title") or "").strip()
+    if not is_latin(name):
+        name = ""
     aired = _parse_day(episode.get("aired_at"))
     if aired is None:
         return f"Next: {code} (no air date yet)"

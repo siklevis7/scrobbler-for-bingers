@@ -289,3 +289,11 @@ def test_weekly_summary_is_shown_once():
     assert due_week(sunday + timedelta(hours=14), "2026-11-23") is None  # Monday: already shown
     friday = datetime(2026, 11, 27, 12, 0).astimezone()
     assert due_week(friday, "2026-11-09")[0].day == 16  # the week that just ended
+
+
+def test_episode_names_in_another_alphabet_are_left_out():
+    korean = {"season": 1, "number": 2, "title": "제2화", "aired_at": "2021-10-15"}
+    assert insights.describe_next(korean, TODAY) == "Up next: S01E02"
+    catalan = {"season": 6, "number": 6, "title": "Benvinguts a Barcelona", "aired_at": "2024-11-15"}
+    assert insights.describe_next(catalan, TODAY) == "Up next: S06E06 · Benvinguts a Barcelona"
+    assert insights.is_latin("Pokémon: Ça va 2") and not insights.is_latin("進撃の巨人")

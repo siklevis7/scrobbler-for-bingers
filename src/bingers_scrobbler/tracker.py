@@ -32,6 +32,7 @@ EVENT_QUEUED = "queued"  # couldn't send, saved to the backlog
 EVENT_UNMATCHED = "unmatched"  # no Bingers title for this file
 EVENT_ERROR = "error"  # Bingers rejected something
 EVENT_AUTH = "auth"  # token refused
+EVENT_AUTH_OK = "auth_ok"  # Bingers accepted a write again after refusing the token
 EVENT_FINISHED = "finished"  # the last episode of a show: similar titles to try next
 
 
@@ -97,8 +98,10 @@ class Tracker:
         self.up_next = True  # add the next episode to the "marked watched" notification
         self.suggest = True  # suggest similar titles after the last episode of a show
         self.now_playing: str | None = None
-        self.last_scrobble: tuple[str, list[dict[str, Any]]] | None = None  # (label, items)
+        # (label, items, matched name) of the last mark, for "Retry last"
+        self.last_scrobble: tuple[str, list[dict[str, Any]], str | None] | None = None
         self._next_flush = 0.0
+        self._auth_failing = False  # tell the user once per outage, not on every retry
         self._lock = threading.RLock()  # the tray menu calls in from other threads
 
     # -- running -------------------------------------------------------------
@@ -135,7 +138,8 @@ class Tracker:
             self._expire(now)
             if len(self.backlog) and now >= self._next_flush:
                 self._next_flush = now + BACKLOG_FLUSH_SECONDS
-                self.backlog.flush(self.client)
+                if self.backlog.flush(self.client):
+                    self._auth_ok()
 
     # -- controls for the tray app -------------------------------------------
 
@@ -147,6 +151,8 @@ class Tracker:
         """Send the backlog now. Returns (sent, still waiting)."""
         with self._lock:
             sent = self.backlog.flush(self.client)
+            if sent:
+                self._auth_ok()
             return sent, len(self.backlog)
 
     def retry_last(self) -> bool:
@@ -154,8 +160,8 @@ class Tracker:
         with self._lock:
             if self.last_scrobble is None:
                 return False
-            label, items = self.last_scrobble
-            self._send(label, items)
+            label, items, name = self.last_scrobble
+            self._send(label, items, name=name)
             return True
 
     # -- internals -----------------------------------------------------------
@@ -166,6 +172,20 @@ class Tracker:
                 self.on_event(kind, message)
             except Exception:
                 log.exception("Event handler failed")
+
+    def _auth_failed(self, exc: AuthError) -> None:
+        """Bingers refused the token. Say so once; it sometimes refuses for a few minutes and
+        then accepts the same token again, so retries go on quietly in the background."""
+        if self._auth_failing:
+            return
+        self._auth_failing = True
+        self._emit(EVENT_AUTH, f"Bingers refused your token ({exc}). Retrying in the background.")
+
+    def _auth_ok(self) -> None:
+        if self._auth_failing:
+            self._auth_failing = False
+            log.info("Bingers accepts the token again")
+            self._emit(EVENT_AUTH_OK, "Bingers accepts your token again")
 
     def _observe(self, state: PlaybackState, now: float) -> Session:
         key = (state.player, state.file)
@@ -211,7 +231,7 @@ class Tracker:
         except AuthError as exc:
             session.next_resolve_at = now + RESOLVE_RETRY_SECONDS
             log.error("Bingers refused the token: %s", exc)
-            self._emit(EVENT_AUTH, f"Bingers refused your token: {exc}")
+            self._auth_failed(exc)
             return
         except BingersError as exc:
             log.error("Looking up %s failed: %s", session.media.label(), exc)
@@ -262,8 +282,9 @@ class Tracker:
         session.done = True
         label = session.media.label()
         items = build_items(session.media, session.match)
-        self.last_scrobble = (label, items)
-        results = self._send(label, items, quiet_unresolved=True)
+        name = session.match.name
+        self.last_scrobble = (label, items, name)
+        results = self._send(label, items, quiet_unresolved=True, name=name)
         if results and all(r.get("status") == "unresolved" for r in results):
             self._recover(session, label)
 
@@ -284,8 +305,8 @@ class Tracker:
                     e = regular[n - 1]
                     log.info("  episode %d from the start of %s is S%02dE%02d", n, match.name, e["season"], e["number"])
                     items = [{"title": match.ref, "season": e["season"], "episode": e["number"]}]
-                    self.last_scrobble = (label, items)
-                    self._send(label, items)
+                    self.last_scrobble = (label, items, match.name)
+                    self._send(label, items, name=match.name)
                     return
             # A same-name show was picked: try the runner-ups, checking first without writing.
             for alt in session.matches[1:]:
@@ -294,8 +315,8 @@ class Tracker:
                 if check and all(r.get("status") in ("ok", "already") for r in check):
                     log.info("  %s has no such episode; it's %s (%s) instead", match.name, alt.name, alt.year or "?")
                     session.match = alt
-                    self.last_scrobble = (label, items)
-                    self._send(label, items)
+                    self.last_scrobble = (label, items, alt.name)
+                    self._send(label, items, name=alt.name)
                     return
         except BingersError as exc:
             log.warning("Couldn't double-check %s: %s", label, exc)
@@ -304,7 +325,11 @@ class Tracker:
         self._emit(EVENT_ERROR, f"Bingers couldn't find {label}")
 
     def _send(
-        self, label: str, items: list[dict[str, Any]], quiet_unresolved: bool = False
+        self,
+        label: str,
+        items: list[dict[str, Any]],
+        quiet_unresolved: bool = False,
+        name: str | None = None,  # the matched name, shown instead of the one Bingers returns
     ) -> list[dict[str, Any]] | None:
         try:
             results = self.client.scrobble(items)
@@ -314,7 +339,7 @@ class Tracker:
             log.warning("Couldn't send %s now (%s); saved to the backlog", label, exc)
             self._record(label, "saved to backlog")
             if isinstance(exc, AuthError):
-                self._emit(EVENT_AUTH, f"Bingers refused your token: {exc}")
+                self._auth_failed(exc)
             else:
                 self._emit(EVENT_QUEUED, f"{label} will be sent when Bingers is reachable")
             return None
@@ -323,11 +348,12 @@ class Tracker:
             self._record(label, f"rejected: {exc}")
             self._emit(EVENT_ERROR, f"Bingers rejected {label}: {exc}")
             return None
+        self._auth_ok()  # the write went through, so the token works
         statuses = {r.get("status") for r in results}
         if quiet_unresolved and results and statuses == {"unresolved"}:
             return results  # the caller tries to recover before reporting a problem
         for result in results:
-            log.info("Marked watched: %s", describe_result(result))
+            log.info("Marked watched: %s", describe_result(result, name))
         if statuses <= {"ok", "already"} and results:
             outcome = mark_outcome(results)
             self._record(label, outcome)
@@ -343,7 +369,7 @@ class Tracker:
                     f"You finished {show}! You might like: {', '.join(extra.suggestions)}",
                 )
         else:
-            detail = "; ".join(describe_result(r) for r in results) or "no result"
+            detail = "; ".join(describe_result(r, name) for r in results) or "no result"
             self._record(label, detail)
             self._emit(EVENT_ERROR, f"{label}: {detail}")
         return results

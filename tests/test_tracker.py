@@ -1,10 +1,10 @@
-from bingers_scrobbler.api import TransientError
+from bingers_scrobbler.api import AuthError, TransientError
 from bingers_scrobbler.backlog import Backlog
 from bingers_scrobbler.config import ScrobbleSettings
 from bingers_scrobbler.matcher import Match
 from bingers_scrobbler.players import PlaybackState
 from bingers_scrobbler.players.vlc import parse_status
-from bingers_scrobbler.tracker import Tracker
+from bingers_scrobbler.tracker import EVENT_AUTH, EVENT_AUTH_OK, Tracker
 
 FILE = "Severance.S01E04.1080p.mkv"
 DURATION = 2400.0
@@ -174,3 +174,49 @@ def test_vlc_status_parsing():
     state = parse_status(data)
     assert state.file == FILE and state.progress == 25.0 and not state.paused
     assert parse_status({"state": "stopped"}) is None
+
+
+class FlakyAuthClient(FakeClient):
+    """Refuses the token for a while, then accepts it again (as Bingers did on 1 Dec)."""
+
+    def __init__(self):
+        super().__init__()
+        self.refuse = True
+
+    def scrobble(self, items, dry_run=False):
+        if self.refuse:
+            raise AuthError("The API and Plex integration come with the Legend and Icon plans", status=403)
+        return super().scrobble(items, dry_run)
+
+
+def test_token_refusal_is_reported_once_and_cleared_when_it_works(tmp_path):
+    events = []
+    player, client, clock = FakePlayer(), FlakyAuthClient(), Clock()
+    settings = ScrobbleSettings(threshold=80, min_watched_seconds=300, poll_interval=5)
+    tracker = Tracker(
+        [player], client, FakeMatcher(), Backlog(tmp_path / "backlog.json"), settings, clock,
+        on_event=lambda kind, msg: events.append(kind),
+    )
+    play(tracker, player, clock, start=1500, seconds=600)
+    player.state = None
+    for _ in range(5):  # backlog retries while still refused: no new alerts
+        clock.t += 61
+        tracker.tick()
+    assert events.count(EVENT_AUTH) == 1
+    assert len(tracker.backlog) == 1
+
+    client.refuse = False
+    clock.t += 61
+    tracker.tick()
+    assert len(tracker.backlog) == 0
+    assert events[-1] == EVENT_AUTH_OK
+
+
+def test_mark_log_uses_the_matched_name(tmp_path, caplog):
+    tracker, player, client, clock = make(tmp_path)
+    client.scrobble = lambda items, dry_run=False: [
+        {"status": "ok", "outcome": "watched", "title": {"title": "세브란스"}, "episode": {"season": 1, "number": 4}}
+    ]
+    with caplog.at_level("INFO"):
+        play(tracker, player, clock, start=1500, seconds=600)
+    assert "Marked watched: Severance S01E04: ok (watched)" in caplog.text

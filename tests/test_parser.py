@@ -40,3 +40,27 @@ def test_label():
 
 def test_garbage():
     assert parse_filename("") is None
+
+
+def test_generic_folders_are_not_show_names():
+    # From a real log: "Downloads/S01E05.mkv" became a show called "Downloads", which then
+    # matched "The Download (2020)" and marked the wrong show.
+    for path in (
+        r"C:\Users\HP\Downloads\S01E05.mkv",
+        r"C:\Users\HP\Downloads\E07.mkv",
+        r"C:\Users\HP\Videos\S02E03.mkv",
+        r"C:\Users\HP\Desktop\Ep 3.mp4",
+        r"C:\Users\HP\S01E05.mkv",
+        r"D:\TV\Season 1\S01E05.mkv",
+        "C:/Users/HP/Downloads/Season 2/S02E01.mkv",
+    ):
+        assert parse_filename(path) is None, path
+
+
+def test_show_folder_inside_a_generic_folder_still_counts():
+    m = parse_filename(r"C:\Users\HP\Downloads\Ozark\S04E13.mkv")
+    assert (m.title, m.season, m.episodes) == ("Ozark", 4, (13,))
+    m = parse_filename(r"D:\Shows\Dark\Season 1\S01E01.mkv")
+    assert (m.title, m.season, m.episodes) == ("Dark", 1, (1,))
+    m = parse_filename(r"C:\Users\HP\Downloads\The.Outsider.2020.S01E02.mkv")
+    assert (m.title, m.year, m.episodes) == ("The Outsider", 2020, (2,))

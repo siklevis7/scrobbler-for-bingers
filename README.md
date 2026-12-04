@@ -249,6 +249,7 @@ or in any app, not only what this app marked.
 | `Dune.Part.Two.2024.2160p.mkv`, `Se7en.1995.mkv` | Movies, with the year to tell remakes apart |
 | `Squid.Game.S02E01.mkv`, `La.Casa.De.Papel.S01E01.mkv` | Shows from other countries, by their English or original name |
 | `[Group] Frieren - 12.mkv` | Frieren: Beyond Journey's End (a missing subtitle is fine) |
+| `Downloads\S01E05.mkv`, `Videos\E07.mkv` | Ignored: no show name. Folders like Downloads, Videos, Desktop or TV are never taken as a show name. Put the file in a folder named after the show, or rename it |
 | `…sample.mkv`, `…trailer…mkv`, files under 4 minutes | Ignored |
 
 When Bingers has two shows with the same name, it picks the one whose year (or country)

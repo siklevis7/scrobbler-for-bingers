@@ -7,6 +7,7 @@ import {
   applyEntries,
   describeNext,
   describeWeek,
+  isLatin,
   dueWeek,
   markOutcome,
   nextEpisode,
@@ -162,4 +163,15 @@ test("weekly summary: counted from the change feed, shown once a week", () => {
   const monday = new Date(2026, 10, 30, 9);
   assert.equal(dueWeek(monday, "2026-11-23"), null); // already shown on Sunday
   assert.equal(dueWeek(new Date(2026, 10, 27, 12), "2026-11-09")[0].getDate(), 16); // Friday: last week
+});
+
+test("episode names in another alphabet are left out", () => {
+  const today = new Date(2026, 10, 27);
+  assert.equal(describeNext({ season: 1, number: 2, title: "제2화", aired_at: "2021-10-15" }, today), "Up next: S01E02");
+  assert.equal(
+    describeNext({ season: 6, number: 6, title: "Benvinguts a Barcelona", aired_at: "2024-11-15" }, today),
+    "Up next: S06E06 · Benvinguts a Barcelona",
+  );
+  assert.ok(isLatin("Pokémon: Ça va 2"));
+  assert.ok(!isLatin("進撃の巨人"));
 });
